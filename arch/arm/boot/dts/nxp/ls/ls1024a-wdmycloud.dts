@@ -16,82 +16,60 @@
 	};
 
 	/*
-	 * Both LEDs are plain GPIO output bits on the SoC's own GPIO
-	 * controller (drivers/leds/leds-wd.c in the 3.2.26 vendor tree
-	 * drives them by poking COMCERTO_GPIO_OUTPUT_REG directly, at the
-	 * same bit positions gpio-ls1024a.c already exposes as GPIO lines
-	 * 5-7 and 12-13 -- 1 = LED on, matching GPIO_ACTIVE_HIGH). No
-	 * pinmux group is needed: the vendor board init code never
-	 * switches these pins away from GPIO by default (only the
-	 * currently-unported PWM breathing/pulse mode does, via
-	 * COMCERTO_GPIO_PIN_SELECT_REG).
+	 * Port of the vendor 3.2.26 drivers/leds/leds-wd.c: the tri-color
+	 * system LED on GPIO 5 (green), 6 (blue), 7 (red), driven in GPIO
+	 * mode through the GPIO block's output register, plus the vendor's
+	 * hardware "pulse" (breathing) mode: the three lines are handed to
+	 * PWM channels PWM1/PWM2/PWM3 by switching the 2-bit mux fields in
+	 * the GPIO block's PIN_SELECT register (offset 0x58, value 1 = PWM
+	 * function) and ramping the PWM low-duty registers (vendor register
+	 * semantics, per leds-wd.h/wd-fan.c: MAX_EN bit31 = channel enable,
+	 * bits 0:19 = period; LOW_DUTY = low time, 0 = fully on). The PWM
+	 * block sits at COMCERTO_APB_TIMER_BASE + 0x8000 = 0x90458000
+	 * (vendor arch/arm/mach-comcerto/include/mach/comcerto-2000/
+	 * timer.h), in the same rtc_tim clock domain as the APB timer
+	 * block itself.
+	 *
+	 * The wifi LED (GPIO 12/13 via PWM4/5 in the vendor driver) is not
+	 * wired up on purpose -- it is not needed on this build.
 	 */
-	system_leds: system-leds {
-		compatible = "gpio-leds";
-
-		led_system_red: led-0 {
-			gpios = <&gpio 7 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_RED>;
-			function = LED_FUNCTION_STATUS;
-		};
-
-		led_system_green: led-1 {
-			gpios = <&gpio 5 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_GREEN>;
-			function = LED_FUNCTION_STATUS;
-		};
-
-		led_system_blue: led-2 {
-			gpios = <&gpio 6 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_BLUE>;
-			function = LED_FUNCTION_STATUS;
-		};
-	};
-
-	system_led: multi-led-0 {
-		compatible = "leds-group-multicolor";
-		color = <LED_COLOR_ID_RGB>;
-		function = LED_FUNCTION_STATUS;
-		leds = <&led_system_red>, <&led_system_green>, <&led_system_blue>;
+	wd_leds: wd-leds {
+		compatible = "wdc,mycloud-gen1-leds";
+		reg = <0x90458000 0x40>;
+		wdc,gpio-syscon = <&gpio>;
+		clocks = <&clkcore LS1024A_CLK_RTC_TIM>;
 	};
 
 	/*
-	 * wifi_led is two separately-colored LEDs (not R/G/B primaries),
-	 * combined the same way the vendor driver did for its "white"
-	 * state (both on at once) -- LED_COLOR_ID_MULTI rather than
-	 * LED_COLOR_ID_RGB since these aren't RGB primaries.
+	 * Port of the vendor 3.2 drivers/rtc/rtc-c2k.c: the proprietary
+	 * Mindspeed RTC block. All data registers are 16-bit BCD behind a
+	 * slow APB bridge: a read is triggered by writing 0x00010000 to
+	 * the target register and polling until that busy bit clears, with
+	 * a few microseconds between accesses (vendor rtc_reg_read/write).
+	 *
+	 * Alarm interrupt: IRQ_RTC_ALM = SPI_IRQ(31) = 94 = GIC_SPI 62
+	 * (vendor SPI_IRQ(x) = 63 + x; the mapping is cross-checked
+	 * against the clocksource timer: IRQ_TIMER1 = SPI_IRQ(25) = 88,
+	 * and ls1024a.dtsi uses GIC_SPI 56 for that same line).
+	 * IRQ_RTC_PRI (GIC_SPI 63) is not used by the vendor driver
+	 * either. The board has no RTC backup battery, so time does not
+	 * survive a power cut -- but the block keeps time across warm
+	 * reboots.
 	 */
-	wifi_leds: wifi-leds {
-		compatible = "gpio-leds";
-
-		led_wifi_yellow: led-0 {
-			gpios = <&gpio 12 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_YELLOW>;
-			function = LED_FUNCTION_WLAN;
-		};
-
-		led_wifi_blue: led-1 {
-			gpios = <&gpio 13 GPIO_ACTIVE_HIGH>;
-			color = <LED_COLOR_ID_BLUE>;
-			function = LED_FUNCTION_WLAN;
-		};
-	};
-
-	wifi_led: multi-led-1 {
-		compatible = "leds-group-multicolor";
-		color = <LED_COLOR_ID_MULTI>;
-		function = LED_FUNCTION_WLAN;
-		leds = <&led_wifi_yellow>, <&led_wifi_blue>;
+	rtc: rtc@904e0000 {
+		compatible = "mindspeed,c2k-rtc";
+		reg = <0x904e0000 0x20>;
+		interrupts = <GIC_SPI 62 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
 	/*
 	 * Cosmetic power-off -- see drivers/power/reset/ls1024a-poweroff.c
 	 * for the full story on why this isn't a real power cut. Turns off
-	 * the same 5 LED lines defined above (system_leds red/green/blue =
-	 * GPIO 7/5/6, wifi_leds yellow/blue = GPIO 12/13) by poking the
-	 * "gpio" block's own output register directly -- gpio-leds already
-	 * owns those lines exclusively, so this can't request them itself a
-	 * second time.
+	 * the LED lines (GPIO 5/6/7 = system LED colors, GPIO 12/13 = the
+	 * wifi lines, which stay plain GPIO here) by poking the "gpio"
+	 * block's own output register directly. The wd-leds driver pokes
+	 * the same syscon and returns its pins to GPIO mode in its
+	 * shutdown hook, so the two do not fight over the lines.
 	 */
 	poweroff {
 		compatible = "wdc,mcg1-poweroff";
@@ -263,16 +241,6 @@
  *    the old 3.2.26 kernel's custom "pfe" module (see the imported
  *    kmodules/mspd-c2k/pfe sources and firmware blobs in
  *    symops/MCG1-3.2.26).
- *  - RTC (c2k-rtc): proprietary Mindspeed block, no driver in mainline
- *    or in this fork. Board has no RTC backup battery, so NTP-only
- *    timekeeping is the permanent behavior here, not a gap.
- *  - Board LED breathing/pulse effect: the vendor driver's "pulse"
- *    mode drives these LEDs through hardware PWM1-3 instead of plain
- *    GPIO (see system_leds/wifi_leds above for the plain on/off
- *    support, which is wired up). No LS1024A PWM driver exists yet in
- *    this fork, so only software-side blink (via LED triggers) is
- *    available for now, not the smooth hardware pulse. (This board
- *    has no fan, unlike some other SKUs sharing the vendor image.)
  *  - PCIe (pcie0/pcie1, inherited disabled from ls1024a.dtsi): PCIe0
  *    reported "Link Up Failed" in the old kernel's boot log -- nothing
  *    is physically connected on this board.

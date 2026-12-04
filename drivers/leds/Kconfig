@@ -699,6 +699,20 @@ config LEDS_INTEL_SS4200
 	  drive or power LEDs on the front panel. Using this driver
 	  can stop the front LED from blinking after startup.
 
+config LEDS_LS1024A_WD
+	tristate "LED support for WD My Cloud (LS1024A) system LED"
+	depends on LEDS_CLASS && OF
+	depends on ARCH_LS1024A || COMPILE_TEST
+	help
+	  Port of the vendor 3.2 drivers/leds/leds-wd.c: the tri-color
+	  system LED of the WD My Cloud Gen 1 (LS1024A / Comcerto C2000),
+	  driven through the SoC GPIO block's output register, plus the
+	  vendor hardware "pulse" (breathing) mode via the LS1024A PWM
+	  block (channels PWM1/PWM2/PWM3 behind the GPIO pin-mux).
+
+	  This driver can also be built as a module. If so, the module
+	  will be called leds-ls1024a-wd.
+
 config LEDS_LT3593
 	tristate "LED driver for LT3593 controllers"
 	depends on LEDS_CLASS
